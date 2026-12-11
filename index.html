@@ -204,7 +204,7 @@ header::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:3px
 /* Cole aqui o link CSV da planilha: Arquivo > Compartilhar > Publicar na Web > escolha a aba e "CSV".
    Enquanto estiver vazio, o site usa os dados de exemplo abaixo. */
 const CONFIG = {
-  abas: ["https://docs.google.com/spreadsheets/d/e/2PACX-1vQGQH6jxcAMHRJeVhqRMs9pY6Rgy9XgudQfBMgHdqsKPYwQCzA_nySfoRUpRBjAfOV46ZJxMaqShB9u/pub?gid=1588036564&single=true&output=csv"],         // links CSV publicados, um por aba (por exemplo, uma por caixinha)
+  abas: [{ nome: "Caixinha Mercari #1", origem: "Mercari JP", doc: "13DmJ0rDXSqwL7Oy5XQQ764jbwXyK1h9C6qHdh2qz6kQ", gid: "1588036564", url: "https://docs.google.com/spreadsheets/d/e/2PACX-1vQGQH6jxcAMHRJeVhqRMs9pY6Rgy9XgudQfBMgHdqsKPYwQCzA_nySfoRUpRBjAfOV46ZJxMaqShB9u/pub?gid=1588036564&single=true&output=tsv" }],         // uma entrada por aba/caixinha: { nome, origem, url }, com link CSV ou TSV
   planilhaCsv: "",  // ou um único link CSV
   moeda: "BRL"      // use "JPY" se os preços da planilha estiverem em ienes
 };
@@ -217,14 +217,15 @@ const COLUNAS = {
   imagem: ["imagem", "foto", "image", "imagem url", "image url", "url da imagem"],
   qtd: ["qtd", "quantidade"],
   preco: ["preco", "valor", "price"],
-  pagamento: ["pagamento", "status do pagamento"],
+  pagamento: ["pagamento", "status do pagamento", "pago?", "pago", "paga?"],
+  numero: ["numero", "nº", "n°", "pedido", "pacote"],
   status: ["status", "status do pedido", "envio", "status de envio"],
   rastreio: ["rastreio", "codigo de rastreio", "tracking"],
   origem: ["origem", "fonte", "source", "loja", "site", "marketplace"],
   condicao: ["condicao", "estado", "condition"],
   obs: ["obs", "observacoes", "notas", "nota"]
 };
-const ETAPAS = ["Comprado pela proxy", "A caminho do Brasil", "Chegou no Brasil", "Reembalando", "Enviado", "Entregue"];
+const ETAPAS = ["Comprado pela proxy", "Chegou na WH", "A caminho do Brasil", "Chegou no Brasil", "Reembalando", "Enviado", "Entregue"];
 
 const DEMO = [
   { twitter: "joiner_um", item: "Álbum Ver. A", origem: "Mercari JP", condicao: "Lacrado", membro: "Membro 1", imagem: "", qtd: 1, preco: 119.9, pagamento: "Pago", status: "A caminho do Brasil", rastreio: "", obs: "Photocard bônus incluso." },
@@ -239,7 +240,7 @@ const limpa = s => sem(s).replace(/^https?:\/\/(www\.)?(x|twitter)\.com\//, "").
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = v => typeof v === "number" ? v : (parseFloat(String(v || "").replace(/[^\d,.-]/g, "").replace(/\.(?=\d{3}\b)/g, "").replace(",", ".")) || 0);
 const brl = n => new Intl.NumberFormat("pt-BR", { style: "currency", currency: CONFIG.moeda }).format(n);
-const pago = p => /^(pago|paga|paid|sim|ok)/.test(sem(p));
+const pago = p => /^(pago|paga|paid|sim|ok|true|verdadeiro)/.test(sem(p));
 
 const imgUrl = u => { const m = String(u).match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?id=)([\w-]+)/); return m ? "https://drive.google.com/thumbnail?id=" + m[1] + "&sz=w400" : u; };
 function thumb(seed) {
@@ -247,13 +248,13 @@ function thumb(seed) {
   return "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='" + cor + "'/><path d='M50 22l8.8 18 19.7 2.7-14.4 13.7 3.6 19.6L50 66.6 32.3 76l3.6-19.6-14.4-13.7 19.7-2.7z' fill='#FFF6D6'/></svg>");
 }
 
-function parseCsv(t) {
+function parseCsv(t, sep = ",") {
   const rows = []; let row = [], c = "", q = false;
   for (let i = 0; i < t.length; i++) {
     const ch = t[i];
     if (q) { if (ch === '"') { if (t[i + 1] === '"') { c += '"'; i++; } else q = false; } else c += ch; }
-    else if (ch === '"') q = true;
-    else if (ch === ",") { row.push(c); c = ""; }
+    else if (ch === '"' && sep === ",") q = true;
+    else if (ch === sep) { row.push(c); c = ""; }
     else if (ch === "\n" || ch === "\r") { if (ch === "\r" && t[i + 1] === "\n") i++; row.push(c); rows.push(row); row = []; c = ""; }
     else c += ch;
   }
@@ -267,20 +268,31 @@ function mapear(rows) {
   let h = 0; rows.slice(0, 15).forEach((r, i) => { if (pontos(r) > pontos(rows[h])) h = i; });
   const cab = rows[h].map(sem), idx = {};
   for (const k in COLUNAS) idx[k] = cab.findIndex(x => COLUNAS[k].includes(x));
-  if (idx.twitter < 0 || idx.item < 0) { const er = new Error(cab.filter(Boolean).join(" | ")); er.cols = true; throw er; }
+  if (idx.twitter < 0) { const er = new Error(cab.filter(Boolean).join(" | ")); er.cols = true; throw er; }
   DIAG.push({ cols: Object.keys(idx).filter(k => idx[k] >= 0).map(k => k + " = «" + rows[h][idx[k]] + "»").join(", ") });
   return rows.slice(h + 1).map(r => {
     const o = {};
     for (const k in idx) o[k] = idx[k] >= 0 ? (r[idx[k]] || "").trim() : "";
     return o;
-  }).filter(o => o.twitter && o.item);
+  }).filter(o => o.twitter);
 }
 
-const LINKS = [CONFIG.planilhaCsv, ...CONFIG.abas].filter(Boolean);
+/* Plano B sem bloqueio de CORS: lê a aba pela API de visualização do Google (precisa de "qualquer pessoa com o link pode ver") */
+const jsonp = (doc, gid) => new Promise((ok, no) => {
+  const cb = "__gv" + Math.random().toString(36).slice(2), sc = document.createElement("script");
+  const fim = () => { delete window[cb]; sc.remove(); };
+  window[cb] = r => { fim(); r && r.status === "ok" ? ok(r.table) : no(new Error("A API do Google recusou a leitura (a planilha está compartilhada com o link?)")); };
+  sc.onerror = () => { fim(); no(new Error("Não consegui falar com o Google")); };
+  sc.src = "https://docs.google.com/spreadsheets/d/" + doc + "/gviz/tq?gid=" + gid + "&tqx=out:json;responseHandler:" + cb;
+  document.head.appendChild(sc);
+});
+const linhasGviz = t => [t.cols.map(c => c.label || ""), ...t.rows.map(r => (r.c || []).map(c => c ? (c.f != null ? c.f : c.v != null ? c.v : "") : ""))].map(r => r.map(String));
+const lerAba = a => fetch(a.url).then(r => { if (!r.ok) throw 0; return r.text(); }).then(t => parseCsv(t, /output=tsv/.test(a.url) ? "\t" : ",")).catch(e => a.doc ? jsonp(a.doc, a.gid).then(linhasGviz) : Promise.reject(e));
+const LINKS = [CONFIG.planilhaCsv, ...CONFIG.abas].filter(Boolean).map(a => typeof a === "string" ? { url: a } : a);
 let dados;
 function carregar() {
   if (!dados) dados = LINKS.length
-    ? Promise.all(LINKS.map(u => fetch(u).then(r => { if (!r.ok) throw 0; return r.text(); }).then(t => mapear(parseCsv(t))))).then(a => a.flat())
+    ? Promise.all(LINKS.map(a => lerAba(a).then(rows => mapear(rows).map(l => Object.assign(l, { origem: l.origem || a.origem || "", caixinha: a.nome || "" }))))).then(a => a.flat())
     : Promise.resolve(DEMO);
   return dados;
 }
@@ -295,12 +307,12 @@ const fonte = o => { const t = sem(o); return t.includes("mercari") ? "Mercari" 
 const chip = o => { const f = fonte(o); return !f ? "" : (f === "Mercari" || f === "Bunjang") ? '<span class="src ' + f.toLowerCase() + '" role="img" aria-label="Origem: ' + f + '"></span>' : '<span class="src txt">' + esc(f) + "</span>"; };
 const filtro = ls => { const o = [...new Set(ls.map(l => fonte(l.origem)).filter(Boolean))]; return o.length < 2 ? "" : '<div class="filtro">' + ["Todas", ...o].map((n, i) => '<button type="button" data-f="' + (i ? esc(n) : "") + '"' + (i ? "" : ' class="on"') + ">" + esc(n) + "</button>").join("") + "</div>"; };
 function cartao(l) {
-  const ok = pago(l.pagamento), qtd = num(l.qtd) || 1, preco = num(l.preco) * qtd;
-  const img = l.imagem ? esc(imgUrl(l.imagem)) : thumb(l.item);
-  return '<article class="card" data-o="' + esc(fonte(l.origem)) + '"><div class="pol"><img src="' + img + '" alt="' + esc(l.item) + '" loading="lazy" onerror="this.onerror=null;this.src=\'' + thumb(l.item) + '\'"></div>' +
-    '<div class="info"><div class="top"><h3>' + esc(l.item) + (qtd > 1 ? " ×" + qtd : "") + "</h3>" + (preco ? "<b>" + brl(preco) + "</b>" : "") + "</div>" +
-    (l.membro ? "<small>" + esc(l.membro) + "</small><br>" : "") + chip(l.origem) +
-    '<span class="tag">' + esc(l.status || "Aguardando atualização") + "</span>" +
+  const ok = pago(l.pagamento), qtd = num(l.qtd) || 1, preco = num(l.preco) * qtd, titulo = l.item || l.membro || "Photocard";
+  const img = l.imagem ? esc(imgUrl(l.imagem)) : thumb(titulo);
+  return '<article class="card" data-o="' + esc(fonte(l.origem)) + '"><div class="pol"><img src="' + img + '" alt="' + esc(titulo) + '" loading="lazy" onerror="this.onerror=null;this.src=\'' + thumb(titulo) + '\'"></div>' +
+    '<div class="info"><div class="top"><h3>' + esc(titulo) + (qtd > 1 ? " ×" + qtd : "") + "</h3>" + (preco ? "<b>" + brl(preco) + "</b>" : "") + "</div>" +
+    (l.membro && l.item ? "<small>" + esc(l.membro) + "</small><br>" : "") + chip(l.origem) +
+    (l.caixinha || l.numero ? "<small> " + esc([l.caixinha, l.numero && "Nº " + l.numero].filter(Boolean).join(" · ")) + "</small><br>" : "") + '<span class="tag">' + esc(l.status || "Aguardando atualização") + "</span>" +
     '<span class="pg ' + (ok ? "ok" : "") + '">' + (ok ? "Pago" : "Pagamento pendente") + "</span>" +
     '<div class="bar" role="img" aria-label="Progresso do pedido"><i style="width:' + Math.round(etapa(l.status) * 100) + '%"></i></div>' +
     (l.rastreio ? '<p class="nota"><b>Rastreio:</b> ' + esc(l.rastreio) + "</p>" : "") +
@@ -313,7 +325,7 @@ async function buscar(valor) {
   res.innerHTML = '<p class="vazio">Buscando seus itens…</p>';
   let linhas;
   try { linhas = await carregar(); }
-  catch (e) { dados = null; res.innerHTML = '<p class="vazio">' + (e && e.cols ? "Conectei na planilha, mas não reconheci as colunas do @ e do item. Títulos encontrados: <b>" + esc(e.message || "nenhum") + "</b>" : "Não foi possível carregar a planilha agora. Tente de novo em instantes.") + "</p>"; return; }
+  catch (e) { dados = null; res.innerHTML = '<p class="vazio">' + (e && e.cols ? "Conectei na planilha, mas não reconheci a coluna do @. Títulos encontrados: <b>" + esc(e.message || "nenhum") + "</b>" : "Não foi possível carregar a planilha agora. Tente de novo em instantes." + (location.search.includes("debug") ? " Detalhe: " + esc((e && e.message) || String(e)) : "")) + "</p>"; return; }
   const meus = linhas.filter(l => limpa(l.twitter) === h);
   if (!meus.length) { res.innerHTML = '<p class="vazio">Não encontramos itens para <b>@' + esc(h) + '</b>. Confira se o @ está igual ao do Twitter/X.</p>' + (location.search.includes("debug") ? '<p class="vazio">Diagnóstico: li ' + linhas.length + " linhas. Colunas reconhecidas: " + esc(DIAG.map(d => d.cols).join(" / ")) + ". Primeiros @ lidos: <b>" + esc(linhas.slice(0, 5).map(l => l.twitter).join(", ")) + "</b></p>" : ""); return; }
   const total = meus.reduce((s, l) => s + num(l.preco) * (num(l.qtd) || 1), 0);
